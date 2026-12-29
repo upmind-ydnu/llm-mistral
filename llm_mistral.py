@@ -465,9 +465,18 @@ class _Shared:
         return body
 
     def set_usage(self, response, usage):
+        # Keep the rest of usage (cached tokens, reasoning tokens...): cached
+        # input is billed at a lower rate. Same shape as upstream 0.16.
+        details = {
+            key: value
+            for key, value in usage.items()
+            if key not in {"prompt_tokens", "completion_tokens", "total_tokens"}
+            and value is not None
+        }
         response.set_usage(
             input=usage["prompt_tokens"],
             output=usage["completion_tokens"],
+            details=details or None,
         )
 
     def extract_tool_calls(self, response, thing_with_tool_calls):

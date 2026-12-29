@@ -290,3 +290,46 @@ def test_no_stream_chunked_content(httpx_mock):
     )
     model = llm.get_model("mistral-tiny")
     assert model.prompt("Salut", stream=False).text() == "Bonjour"
+
+
+USAGE_WITH_CACHE = {
+    "prompt_tokens": 6356,
+    "total_tokens": 6421,
+    "completion_tokens": 65,
+    "prompt_tokens_details": {"cached_tokens": 6144},
+    "service_tier": None,
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stream", (True, False))
+@pytest.mark.parametrize("is_async", (True, False))
+async def test_usage_details_are_kept(httpx_mock, stream, is_async):
+    message = {"role": "assistant", "content": "Bonjour"}
+    body = {"id": "cmpl-1", "model": "mistral-tiny", "usage": USAGE_WITH_CACHE}
+    url = "https://api.mistral.ai/v1/chat/completions"
+    if stream:
+        body["choices"] = [{"index": 0, "delta": message, "finish_reason": "stop"}]
+        httpx_mock.add_response(
+            url=url,
+            method="POST",
+            stream=IteratorStream(
+                [f"data: {json.dumps(body)}\n\n".encode(), b"data: [DONE]\n\n"]
+            ),
+            headers={"content-type": "text/event-stream"},
+        )
+    else:
+        body["choices"] = [{"index": 0, "message": message, "finish_reason": "stop"}]
+        httpx_mock.add_response(url=url, method="POST", json=body)
+
+    if is_async:
+        response = llm.get_async_model("mistral-tiny").prompt("Salut", stream=stream)
+        await response.text()
+        usage = await response.usage()
+    else:
+        response = llm.get_model("mistral-tiny").prompt("Salut", stream=stream)
+        response.text()
+        usage = response.usage()
+
+    assert (usage.input, usage.output) == (6356, 65)
+    assert usage.details == {"prompt_tokens_details": {"cached_tokens": 6144}}
